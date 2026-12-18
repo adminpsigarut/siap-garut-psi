@@ -37,6 +37,7 @@ import {
   getAutoRecordFileName,
 } from '../utils/formatters';
 import { renderPdfPageToDataUrl, resolveDocumentBuffer } from '../utils/pdfTools';
+import { uploadEvidenceFile } from '../utils/evidenceStorage';
 
 type DetailPopupTab = 'data' | 'ktp' | 'kta' | 'video' | 'spa';
 
@@ -249,55 +250,69 @@ export const PersonDetailModal: React.FC<PersonDetailModalProps> = ({
     setUploadingKind(kind);
     setMediaError(null);
     try {
-      const formData = new FormData();
-      formData.append('file', file, file.name);
-      const res = await fetch(
-        `/api/members/${encodeURIComponent(record.id)}/attachments/${kind}`,
-        {
-          method: 'POST',
-          headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
-          body: formData,
-        }
-      );
-      const payload = (await res.json().catch(() => null)) as {
-        ok?: boolean;
-        error?: string;
-        attachment?: {
-          kind: MemberAttachmentKind;
-          name: string;
-          mimeType: string;
-          size: number;
-          url: string;
-        };
-      } | null;
+      let finalUrl = '';
+      let finalName = file.name;
+      let finalMime = file.type || 'application/octet-stream';
 
-      if (!res.ok || !payload?.attachment) {
-        throw new Error(payload?.error || `Gagal mengunggah ${ATTACHMENT_META[kind].label}.`);
+      // 1. Coba upload langsung ke Supabase Storage via signed URL dari serverless function /api/evidence-url
+      try {
+        const evidenceResult = await uploadEvidenceFile(file, record.id, kind);
+        finalUrl = evidenceResult.readUrl;
+      } catch (cloudErr) {
+        // Fallback ke server lokal jika berjalan di development environment lokal
+        const formData = new FormData();
+        formData.append('file', file, file.name);
+        const res = await fetch(
+          `/api/members/${encodeURIComponent(record.id)}/attachments/${kind}`,
+          {
+            method: 'POST',
+            headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
+            body: formData,
+          }
+        );
+        const payload = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          error?: string;
+          attachment?: {
+            kind: MemberAttachmentKind;
+            name: string;
+            mimeType: string;
+            size: number;
+            url: string;
+          };
+        } | null;
+
+        if (!res.ok || !payload?.attachment) {
+          throw cloudErr instanceof Error ? cloudErr : new Error(payload?.error || `Gagal mengunggah ${ATTACHMENT_META[kind].label}.`);
+        }
+
+        finalUrl = payload.attachment.url;
+        finalName = payload.attachment.name;
+        finalMime = payload.attachment.mimeType;
       }
 
-      const att = payload.attachment;
       if (kind === 'ktp') {
         onUpdateRecord(record.id, {
-          ktpFileUrl: att.url,
-          ktpFileName: att.name,
-          ktpMimeType: att.mimeType,
+          ktpFileUrl: finalUrl,
+          ktpFileName: finalName,
+          ktpMimeType: finalMime,
         });
       } else if (kind === 'kta') {
         onUpdateRecord(record.id, {
-          ktaFileUrl: att.url,
-          ktaFileName: att.name,
-          ktaMimeType: att.mimeType,
+          ktaFileUrl: finalUrl,
+          ktaFileName: finalName,
+          ktaMimeType: finalMime,
         });
       } else if (kind === 'spa') {
         onUpdateRecord(record.id, {
-          spaFileUrl: att.url,
-          spaFileName: att.name,
-          spaMimeType: att.mimeType,
+          spaFileUrl: finalUrl,
+          spaFileName: finalName,
+          spaMimeType: finalMime,
         });
       } else {
         onUpdateRecord(record.id, {
-          videoFileUrl: att.url,
-          videoFileName: att.name,
+          videoFileUrl: finalUrl,
+          videoFileName: finalName,
         });
       }
 

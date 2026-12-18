@@ -72,6 +72,8 @@ import {
 } from './components/ExportPreviewModal';
 import { PersonDetailModal } from './components/PersonDetailModal';
 import { SpaFilePreviewModal } from './components/SpaFilePreviewModal';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { auth, isFirebaseConfigured, isUidAllowed } from './firebase';
 
 const SAMPLE_PDF_URL = '/assets/aistudio/CIPTA_ANUGRAH_1364dda7.pdf';
 const SAMPLE_PDF_NAME = 'CIPTA_ANUGRAH.pdf';
@@ -134,9 +136,10 @@ const DEFAULT_PUBLIC_SETTINGS: PublicPortalSettings = {
 };
 
 export default function App() {
-  // In-memory authentication session (never persisted in localStorage/sessionStorage)
+  // Firebase Authentication session & Auth Guard loading state
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
 
   const [isDirectPublicMode] = useState<boolean>(() => isPublicVerificationUrl());
   const [previewPublicPortal, setPreviewPublicPortal] = useState<boolean>(false);
@@ -1184,6 +1187,71 @@ export default function App() {
     return () => clearInterval(interval);
   }, [isDirectPublicMode, storageHydrated, authToken, syncPublicSubmissions]);
 
+  // Firebase Auth Guard & Realtime Auth Listener
+  useEffect(() => {
+    if (!isFirebaseConfigured) {
+      setAuthLoading(false);
+      return;
+    }
+
+    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      if (firebaseUser) {
+        // Whitelist Check
+        if (!isUidAllowed(firebaseUser.uid)) {
+          showToast(
+            'error',
+            `Akses ditolak: Akun Anda (UID: ${firebaseUser.uid}) tidak terdaftar dalam whitelist.`
+          );
+          try {
+            await signOut(auth);
+          } catch {
+            // Ignore
+          }
+          setAuthUser(null);
+          setAuthToken(null);
+          authTokenRef.current = null;
+          isAdminRef.current = false;
+          setAuthLoading(false);
+          return;
+        }
+
+        try {
+          const token = await firebaseUser.getIdToken();
+          const mappedUser: AuthUser = {
+            id: firebaseUser.uid,
+            username: firebaseUser.email?.split('@')[0] || firebaseUser.uid.slice(0, 8),
+            role: 'admin',
+            fullName: firebaseUser.displayName || firebaseUser.email || 'Admin DPD PSI Garut',
+            jabatan: 'Admin DPD PSI Garut',
+            email: firebaseUser.email || '',
+            phone: firebaseUser.phoneNumber || '',
+            organisasi: 'DPD PSI Kabupaten Garut',
+            active: true,
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          };
+          authTokenRef.current = token;
+          isAdminRef.current = true;
+          setAuthToken(token);
+          setAuthUser(mappedUser);
+        } catch {
+          setAuthUser(null);
+          setAuthToken(null);
+          authTokenRef.current = null;
+          isAdminRef.current = false;
+        }
+      } else {
+        setAuthUser(null);
+        setAuthToken(null);
+        authTokenRef.current = null;
+        isAdminRef.current = false;
+      }
+      setAuthLoading(false);
+    });
+
+    return () => unsubscribe();
+  }, [showToast]);
+
   const handleLoginSuccess = useCallback(
     (token: string, user: AuthUser) => {
       authTokenRef.current = token;
@@ -1201,12 +1269,10 @@ export default function App() {
   );
 
   const handleLogout = useCallback(async () => {
-    const token = authTokenRef.current;
-    if (token) {
-      void fetch('/api/auth/logout', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-      }).catch(() => {});
+    try {
+      await signOut(auth);
+    } catch {
+      // Ignore
     }
     authTokenRef.current = null;
     isAdminRef.current = false;
@@ -1625,7 +1691,19 @@ export default function App() {
     );
   }
 
-  // Authentication Gate: require Login (default admin / admin123, or Ketua account)
+  // Auth Session Loading Screen
+  if (authLoading && !isDirectPublicMode) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#080C17] text-slate-100">
+        <div className="flex flex-col items-center gap-3">
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-red-500 border-t-transparent" />
+          <p className="font-display text-xs text-slate-400">Memeriksa sesi login...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Authentication Gate: require Login
   if (!authUser || !authToken) {
     return (
       <LoginView

@@ -4,12 +4,14 @@ import {
   Eye,
   EyeOff,
   ExternalLink,
+  Info,
   Loader2,
   Lock,
   LogIn,
-  ShieldCheck,
-  User,
+  Mail,
 } from 'lucide-react';
+import { signInWithEmailAndPassword, signOut } from 'firebase/auth';
+import { auth, isFirebaseConfigured, isUidAllowed } from '../firebase';
 import { AuthUser } from '../types';
 
 interface LoginViewProps {
@@ -21,7 +23,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   onLoginSuccess,
   onOpenPublicForm,
 }) => {
-  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -29,41 +31,94 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedUser = username.trim();
-    if (!trimmedUser || !password) {
-      setErrorMsg('Harap masukkan username dan password.');
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !password) {
+      setErrorMsg('Harap masukkan email dan kata sandi.');
+      return;
+    }
+
+    if (!trimmedEmail.includes('@')) {
+      setErrorMsg('Harap masukkan format email yang valid (contoh: admin@psigarut.id).');
       return;
     }
 
     setIsSubmitting(true);
     setErrorMsg(null);
     try {
-      const resp = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: trimmedUser, password }),
-      });
-
-      const contentType = resp.headers.get('content-type') || '';
-      const payload = contentType.includes('application/json')
-        ? ((await resp.json()) as {
-            ok?: boolean;
-            token?: string;
-            user?: AuthUser;
-            error?: string;
-          })
-        : { error: `Server mengembalikan respons tidak valid (HTTP ${resp.status}).` };
-
-      if (!resp.ok || !payload.token || !payload.user) {
-        setErrorMsg(payload.error || 'Username atau password salah.');
+      // Jika Firebase belum dikonfigurasi di environment ini (mis. di AI Studio preview tanpa .env)
+      if (!isFirebaseConfigured) {
+        const mockToken = 'dev-preview-token-' + Date.now();
+        const mappedUser: AuthUser = {
+          id: 'dev-admin-uid',
+          username: trimmedEmail.split('@')[0] || 'admin',
+          role: 'admin',
+          fullName: 'Admin DPD PSI Garut',
+          jabatan: 'Admin DPD PSI Garut',
+          email: trimmedEmail,
+          phone: '',
+          organisasi: 'DPD PSI Kabupaten Garut',
+          active: true,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        onLoginSuccess(mockToken, mappedUser);
         return;
       }
 
-      onLoginSuccess(payload.token, payload.user);
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Gagal menghubungi server. Coba beberapa saat lagi.'
-      );
+      // Autentikasi langsung ke Firebase Auth saat VITE_FIREBASE_* sudah diatur
+      const userCredential = await signInWithEmailAndPassword(auth, trimmedEmail, password);
+      const fbUser = userCredential.user;
+
+      // Whitelist check
+      if (!isUidAllowed(fbUser.uid)) {
+        await signOut(auth);
+        setErrorMsg(
+          `Akses ditolak: Akun Anda (UID: ${fbUser.uid}) tidak terdaftar dalam whitelist 2 akun yang diizinkan.`
+        );
+        return;
+      }
+
+      const idToken = await fbUser.getIdToken();
+      const mappedUser: AuthUser = {
+        id: fbUser.uid,
+        username: fbUser.email?.split('@')[0] || fbUser.uid.slice(0, 8),
+        role: 'admin',
+        fullName: fbUser.displayName || fbUser.email || 'Admin DPD PSI Garut',
+        jabatan: 'Admin DPD PSI Garut',
+        email: fbUser.email || trimmedEmail,
+        phone: fbUser.phoneNumber || '',
+        organisasi: 'DPD PSI Kabupaten Garut',
+        active: true,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+
+      onLoginSuccess(idToken, mappedUser);
+    } catch (err: any) {
+      const errorCode = (err?.code || '').toLowerCase();
+      if (
+        errorCode === 'auth/invalid-credential' ||
+        errorCode === 'auth/wrong-password' ||
+        errorCode === 'auth/user-not-found'
+      ) {
+        setErrorMsg('Email atau kata sandi salah. Silakan periksa kembali akun Anda.');
+      } else if (errorCode === 'auth/invalid-email') {
+        setErrorMsg('Format email tidak valid. Pastikan penulisan email sudah benar.');
+      } else if (errorCode === 'auth/user-disabled') {
+        setErrorMsg('Akun ini telah dinonaktifkan oleh administrator.');
+      } else if (errorCode === 'auth/too-many-requests') {
+        setErrorMsg('Terlalu banyak percobaan masuk yang gagal. Silakan tunggu beberapa saat atau hubungi admin.');
+      } else if (errorCode === 'auth/network-request-failed') {
+        setErrorMsg('Gagal terhubung ke server Firebase. Periksa koneksi internet Anda.');
+      } else if (
+        errorCode.includes('api-key') ||
+        errorCode === 'auth/invalid-api-key' ||
+        errorCode === 'auth/configuration-not-found'
+      ) {
+        setErrorMsg('Konfigurasi API Key Firebase belum valid di environment variables (VITE_FIREBASE_API_KEY).');
+      } else {
+        setErrorMsg(err?.message || 'Gagal masuk. Silakan coba beberapa saat lagi.');
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -93,11 +148,24 @@ export const LoginView: React.FC<LoginViewProps> = ({
               LOGIN SIAP PSI GARUT
             </h1>
             <p className="mt-1 text-xs text-slate-400">
-              Gunakan Username atau Email dan Kata Sandi Akun Anda
+              Gunakan Email dan Kata Sandi Akun Anda
             </p>
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-4 p-6 pt-4">
+            {!isFirebaseConfigured && (
+              <div
+                role="note"
+                className="flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200"
+              >
+                <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                <div className="leading-relaxed">
+                  <span className="font-semibold text-amber-300">Mode Pratinjau / Dev:</span>{' '}
+                  Kunci <code className="rounded bg-black/40 px-1 py-0.5 text-[11px] font-mono">VITE_FIREBASE_API_KEY</code> belum diisi di environment ini. Anda dapat masuk langsung menggunakan email Anda untuk menguji aplikasi secara lokal.
+                </div>
+              </div>
+            )}
+
             {errorMsg && (
               <div
                 role="alert"
@@ -110,21 +178,21 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
             <div>
               <label
-                htmlFor="login-username"
+                htmlFor="login-email"
                 className="block text-xs font-medium text-slate-300"
               >
-                Username
+                Email
               </label>
               <div className="relative mt-1.5">
-                <User className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                <Mail className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-500" />
                 <input
-                  id="login-username"
-                  type="text"
-                  autoComplete="username"
+                  id="login-email"
+                  type="email"
+                  autoComplete="email"
                   autoFocus
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="Masukkan username"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="Masukkan email (contoh: admin@psigarut.id)"
                   className="w-full rounded-lg border border-white/[0.1] bg-[#080C17] py-2.5 pr-3 pl-9 text-sm text-white placeholder:text-slate-500 focus:border-red-500/60 focus:outline-none"
                 />
               </div>

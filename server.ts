@@ -1464,6 +1464,16 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  // Supabase Storage Evidence URL Endpoint (Forward to serverless handler)
+  app.all("/api/evidence-url", async (req, res) => {
+    try {
+      const handlerModule = await import("./api/evidence-url.ts");
+      await handlerModule.default(req, res);
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || "Gagal memproses evidence-url." });
+    }
+  });
+
   // ---------- Authentication & Account Management Routes ----------
 
   app.post("/api/auth/login", async (req, res) => {

@@ -573,13 +573,6 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                                 placeholder="Nama lengkap"
                                 className="w-full rounded-md border border-transparent bg-transparent px-2 py-1 text-sm font-medium text-slate-100 placeholder:text-slate-600 transition-colors hover:border-white/[0.1] focus:border-red-500/60 focus:bg-[#080C17] focus:outline-none"
                               />
-                              {options.nameCase !== 'original' &&
-                                displayName !== rec.nama &&
-                                rec.nama.trim() !== '' && (
-                                  <p className="px-2 text-[11px] text-slate-500">
-                                    Ekspor: {displayName}
-                                  </p>
-                                )}
                             </>
                           )}
                         </td>
