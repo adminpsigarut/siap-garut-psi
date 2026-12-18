@@ -1,0 +1,6 @@
+{
+  "name": "DokumenSheet — Ekstrak PDF ke Excel & Pisahkan PDF Otomatis",
+  "description": "Ekstrak data nama, alamat, dan nomor telepon dari PDF dan berbagai format dokumen ke database Excel rapi, lengkap dengan pemisah PDF otomatis bernama sesuai data dan pratinjau sebelum simpan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

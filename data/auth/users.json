@@ -1,0 +1,19 @@
+[
+  {
+    "id": "usr-admin-default",
+    "username": "admin",
+    "passwordHash": "9b8dd5fada8e27b43616329f77506e2c:5a17ed7f51ac0646ded17e535af78d1ae8f3f87766307e75201c340ad198ef9a4434919f8f5def3d235d4389f33e5f58990dfbe21c72efed62a56b57fdd565d3",
+    "role": "admin",
+    "fullName": "Admin DPD PSI Garut",
+    "jabatan": "Administrator Utama",
+    "email": "admin.psigarut@gmail.com",
+    "phone": "",
+    "organisasi": "DPD PSI Kabupaten Garut",
+    "active": true,
+    "isDefaultPassword": true,
+    "tokenVersion": 1,
+    "createdAt": 1797589291545,
+    "updatedAt": 1797589291545,
+    "lastLoginAt": 1797589883464
+  }
+]
