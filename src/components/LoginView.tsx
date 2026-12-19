@@ -46,10 +46,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setErrorMsg(null);
     try {
       // Jika Firebase gagal diinisialisasi karena env var Vercel salah/tidak lengkap
+      // Banner konfigurasi sudah ditampilkan di atas formulir sehingga tidak perlu duplikat error.
       if (firebaseInitError) {
-        setErrorMsg(
-          `Konfigurasi Firebase tidak valid: ${firebaseInitError}. Periksa VITE_FIREBASE_* di Vercel lalu redeploy.`
-        );
         return;
       }
 
@@ -169,7 +167,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
                 <div className="leading-relaxed">
                   <span className="font-semibold text-red-300">Konfigurasi Firebase Bermasalah:</span>{' '}
-                  {firebaseInitError}. Periksa variabel <code className="rounded bg-black/40 px-1 py-0.5 text-[11px] font-mono">VITE_FIREBASE_*</code> di Project Settings &gt; Environment Variables Vercel (tanpa tanda kutip), lalu redeploy.
+                  {firebaseInitError.replace(/\.+$/, '')}. Periksa variabel{' '}
+                  <code className="rounded bg-black/40 px-1 py-0.5 text-[11px] font-mono">VITE_FIREBASE_*</code>{' '}
+                  di Project Settings &gt; Environment Variables Vercel, lalu lakukan Redeploy.
                 </div>
               </div>
             ) : (
@@ -187,7 +187,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               )
             )}
 
-            {errorMsg && (
+            {errorMsg && !firebaseInitError && (
               <div
                 role="alert"
                 className="flex items-start gap-2.5 rounded-lg border border-red-500/30 bg-red-500/12 px-3.5 py-2.5 text-xs text-red-300"
