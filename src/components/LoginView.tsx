@@ -11,7 +11,7 @@ import {
   Mail,
 } from 'lucide-react';
 import { signInWithEmailAndPassword, signOut } from 'firebase/auth';
-import { auth, isFirebaseConfigured, isUidAllowed } from '../firebase';
+import { auth, firebaseInitError, isFirebaseConfigured, isFirebaseReady, isUidAllowed } from '../firebase';
 import { AuthUser } from '../types';
 
 interface LoginViewProps {
@@ -45,8 +45,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setIsSubmitting(true);
     setErrorMsg(null);
     try {
+      // Jika Firebase gagal diinisialisasi karena env var Vercel salah/tidak lengkap
+      if (firebaseInitError) {
+        setErrorMsg(
+          `Konfigurasi Firebase tidak valid: ${firebaseInitError}. Periksa VITE_FIREBASE_* di Vercel lalu redeploy.`
+        );
+        return;
+      }
+
       // Jika Firebase belum dikonfigurasi di environment ini (mis. di AI Studio preview tanpa .env)
-      if (!isFirebaseConfigured) {
+      if (!isFirebaseConfigured || !isFirebaseReady) {
         const mockToken = 'dev-preview-token-' + Date.now();
         const mappedUser: AuthUser = {
           id: 'dev-admin-uid',
@@ -153,17 +161,30 @@ export const LoginView: React.FC<LoginViewProps> = ({
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-4 p-6 pt-4">
-            {!isFirebaseConfigured && (
+            {firebaseInitError ? (
               <div
-                role="note"
-                className="flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200"
+                role="alert"
+                className="flex items-start gap-2.5 rounded-lg border border-red-500/30 bg-red-500/12 p-3 text-xs text-red-200"
               >
-                <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
                 <div className="leading-relaxed">
-                  <span className="font-semibold text-amber-300">Mode Pratinjau / Dev:</span>{' '}
-                  Kunci <code className="rounded bg-black/40 px-1 py-0.5 text-[11px] font-mono">VITE_FIREBASE_API_KEY</code> belum diisi di environment ini. Anda dapat masuk langsung menggunakan email Anda untuk menguji aplikasi secara lokal.
+                  <span className="font-semibold text-red-300">Konfigurasi Firebase Bermasalah:</span>{' '}
+                  {firebaseInitError}. Periksa variabel <code className="rounded bg-black/40 px-1 py-0.5 text-[11px] font-mono">VITE_FIREBASE_*</code> di Project Settings &gt; Environment Variables Vercel (tanpa tanda kutip), lalu redeploy.
                 </div>
               </div>
+            ) : (
+              !isFirebaseConfigured && (
+                <div
+                  role="note"
+                  className="flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200"
+                >
+                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                  <div className="leading-relaxed">
+                    <span className="font-semibold text-amber-300">Mode Pratinjau / Dev:</span>{' '}
+                    Kunci <code className="rounded bg-black/40 px-1 py-0.5 text-[11px] font-mono">VITE_FIREBASE_API_KEY</code> belum diisi di environment ini. Anda dapat masuk langsung menggunakan email Anda untuk menguji aplikasi secara lokal.
+                  </div>
+                </div>
+              )
             )}
 
             {errorMsg && (

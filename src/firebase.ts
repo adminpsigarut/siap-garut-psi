@@ -1,42 +1,104 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
+import { getAuth, Auth } from 'firebase/auth';
+import { getFirestore, Firestore } from 'firebase/firestore';
 
-const rawApiKey = import.meta.env.VITE_FIREBASE_API_KEY;
+function cleanEnvValue(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  let trimmed = value.trim();
+  // Hapus tanda kutip ganda/tunggal yang mungkin ikut tersalin di Vercel Environment Variables
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+const rawApiKey = cleanEnvValue(import.meta.env.VITE_FIREBASE_API_KEY);
+const rawAuthDomain = cleanEnvValue(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN);
+const rawProjectId = cleanEnvValue(import.meta.env.VITE_FIREBASE_PROJECT_ID);
+const rawStorageBucket = cleanEnvValue(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET);
+const rawMessagingSenderId = cleanEnvValue(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID);
+const rawAppId = cleanEnvValue(import.meta.env.VITE_FIREBASE_APP_ID);
+
+const hasValidApiKey =
+  rawApiKey.length > 10 &&
+  rawApiKey !== 'AIzaSy...' &&
+  !rawApiKey.toLowerCase().includes('placeholder') &&
+  !rawApiKey.toLowerCase().includes('your_');
 
 /**
  * Memeriksa apakah konfigurasi Firebase valid sudah disediakan di environment variables.
  */
 export const isFirebaseConfigured = Boolean(
-  rawApiKey &&
-  typeof rawApiKey === 'string' &&
-  rawApiKey.trim() !== '' &&
-  rawApiKey !== 'AIzaSy...' &&
-  !rawApiKey.includes('placeholder')
+  hasValidApiKey && rawAuthDomain && rawProjectId
 );
 
+/**
+ * Pesan error inisialisasi Firebase (jika env vars di Vercel salah/tidak lengkap)
+ * agar UI tetap tampil dan tidak berubah menjadi layar blank hitam.
+ */
+export let firebaseInitError: string | null = null;
+
 // Konfigurasi Firebase dari Environment Variables Vercel / Vite
-// Gunakan fallback dummy key yang valid saat belum disetel di dev/preview
-// agar getAuth(app) dan getFirestore(app) tidak melempar error (auth/invalid-api-key) saat modul dimuat.
-const firebaseConfig = {
-  apiKey: isFirebaseConfigured
-    ? rawApiKey!
-    : 'AIzaSyDummyKeyForLocalPreview1234567890',
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'siap-garut-psi.firebaseapp.com',
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'siap-garut-psi',
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'siap-garut-psi.appspot.com',
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '123456789',
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || '1:123456789:web:abcdef',
+// Gunakan fallback dummy key yang valid secara format saat env var belum lengkap
+// agar modul tidak melempar uncaught exception sebelum React dirender.
+const fallbackConfig = {
+  apiKey: 'AIzaSyDummyKeyForLocalPreview1234567890',
+  authDomain: 'siap-garut-psi.firebaseapp.com',
+  projectId: 'siap-garut-psi',
+  storageBucket: 'siap-garut-psi.appspot.com',
+  messagingSenderId: '123456789',
+  appId: '1:123456789:web:abcdef',
 };
 
-// Inisialisasi Firebase App (Singleton Pattern)
-export const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
+const firebaseConfig = isFirebaseConfigured
+  ? {
+      apiKey: rawApiKey,
+      authDomain: rawAuthDomain,
+      projectId: rawProjectId,
+      storageBucket: rawStorageBucket || `${rawProjectId}.appspot.com`,
+      messagingSenderId: rawMessagingSenderId || undefined,
+      appId: rawAppId || undefined,
+    }
+  : fallbackConfig;
 
-// Inisialisasi Firebase Authentication
-export const auth = getAuth(app);
+let initializedApp: FirebaseApp;
+let initializedAuth: Auth;
+let initializedDb: Firestore | null = null;
+let firebaseReady = isFirebaseConfigured;
 
-// Inisialisasi Cloud Firestore
-export const db = getFirestore(app);
+try {
+  initializedApp = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
+  initializedAuth = getAuth(initializedApp);
+  try {
+    initializedDb = getFirestore(initializedApp);
+  } catch (dbErr) {
+    console.warn('Firestore initialization warning:', dbErr);
+    initializedDb = null;
+  }
+} catch (err) {
+  firebaseReady = false;
+  firebaseInitError =
+    err instanceof Error
+      ? err.message
+      : 'Gagal menginisialisasi Firebase. Periksa Environment Variables VITE_FIREBASE_* di Vercel.';
+  console.error('Firebase initialization failed, using safe fallback:', err);
+
+  // Fallback aman agar modul auth/app selalu terdefinisi dan UI tidak blank hitam
+  const fallbackAppName = '__siap_safe_fallback__';
+  initializedApp =
+    getApps().find((a) => a.name === fallbackAppName) ||
+    initializeApp(fallbackConfig, fallbackAppName);
+  initializedAuth = getAuth(initializedApp);
+  initializedDb = null;
+}
+
+export const app: FirebaseApp = initializedApp;
+export const auth: Auth = initializedAuth;
+export const db: Firestore | null = initializedDb;
+export const isFirebaseReady: boolean = firebaseReady;
 
 /**
  * Daftar Whitelist 2 Akun Firebase (UID) yang diizinkan mengakses aplikasi.
@@ -58,4 +120,3 @@ export function isUidAllowed(uid: string): boolean {
   }
   return ALLOWED_UIDS.includes(uid);
 }
-

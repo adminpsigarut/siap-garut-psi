@@ -1,4 +1,4 @@
-import { auth } from '../firebase';
+import { auth, isFirebaseReady } from '../firebase';
 
 export interface EvidenceSignedUrlResponse {
   ok: boolean;
@@ -20,6 +20,9 @@ export async function requestEvidenceSignedUrl(
   fileType?: string,
   fileSize?: number
 ): Promise<EvidenceSignedUrlResponse> {
+  if (!isFirebaseReady) {
+    throw new Error('Firebase belum dikonfigurasi dengan benar. Periksa VITE_FIREBASE_* di Vercel.');
+  }
   const currentUser = auth.currentUser;
   if (!currentUser) {
     throw new Error('Sesi autentikasi belum aktif. Silakan masuk kembali.');

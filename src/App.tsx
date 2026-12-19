@@ -73,7 +73,7 @@ import {
 import { PersonDetailModal } from './components/PersonDetailModal';
 import { SpaFilePreviewModal } from './components/SpaFilePreviewModal';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { auth, isFirebaseConfigured, isUidAllowed } from './firebase';
+import { auth, isFirebaseConfigured, isFirebaseReady, isUidAllowed } from './firebase';
 
 const SAMPLE_PDF_URL = '/assets/aistudio/CIPTA_ANUGRAH_1364dda7.pdf';
 const SAMPLE_PDF_NAME = 'CIPTA_ANUGRAH.pdf';
@@ -1189,67 +1189,97 @@ export default function App() {
 
   // Firebase Auth Guard & Realtime Auth Listener
   useEffect(() => {
-    if (!isFirebaseConfigured) {
+    if (!isFirebaseConfigured || !isFirebaseReady) {
       setAuthLoading(false);
       return;
     }
 
-    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
-      if (firebaseUser) {
-        // Whitelist Check
-        if (!isUidAllowed(firebaseUser.uid)) {
-          showToast(
-            'error',
-            `Akses ditolak: Akun Anda (UID: ${firebaseUser.uid}) tidak terdaftar dalam whitelist.`
-          );
-          try {
-            await signOut(auth);
-          } catch {
-            // Ignore
-          }
-          setAuthUser(null);
-          setAuthToken(null);
-          authTokenRef.current = null;
-          isAdminRef.current = false;
-          setAuthLoading(false);
-          return;
-        }
-
-        try {
-          const token = await firebaseUser.getIdToken();
-          const mappedUser: AuthUser = {
-            id: firebaseUser.uid,
-            username: firebaseUser.email?.split('@')[0] || firebaseUser.uid.slice(0, 8),
-            role: 'admin',
-            fullName: firebaseUser.displayName || firebaseUser.email || 'Admin DPD PSI Garut',
-            jabatan: 'Admin DPD PSI Garut',
-            email: firebaseUser.email || '',
-            phone: firebaseUser.phoneNumber || '',
-            organisasi: 'DPD PSI Kabupaten Garut',
-            active: true,
-            createdAt: Date.now(),
-            updatedAt: Date.now(),
-          };
-          authTokenRef.current = token;
-          isAdminRef.current = true;
-          setAuthToken(token);
-          setAuthUser(mappedUser);
-        } catch {
-          setAuthUser(null);
-          setAuthToken(null);
-          authTokenRef.current = null;
-          isAdminRef.current = false;
-        }
-      } else {
-        setAuthUser(null);
-        setAuthToken(null);
-        authTokenRef.current = null;
-        isAdminRef.current = false;
+    let settled = false;
+    const safetyTimer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        setAuthLoading(false);
       }
-      setAuthLoading(false);
-    });
+    }, 4000);
 
-    return () => unsubscribe();
+    let unsubscribe: (() => void) | undefined;
+    try {
+      unsubscribe = onAuthStateChanged(
+        auth,
+        async (firebaseUser) => {
+          settled = true;
+          clearTimeout(safetyTimer);
+          if (firebaseUser) {
+            // Whitelist Check
+            if (!isUidAllowed(firebaseUser.uid)) {
+              showToast(
+                'error',
+                `Akses ditolak: Akun Anda (UID: ${firebaseUser.uid}) tidak terdaftar dalam whitelist.`
+              );
+              try {
+                await signOut(auth);
+              } catch {
+                // Ignore
+              }
+              setAuthUser(null);
+              setAuthToken(null);
+              authTokenRef.current = null;
+              isAdminRef.current = false;
+              setAuthLoading(false);
+              return;
+            }
+
+            try {
+              const token = await firebaseUser.getIdToken();
+              const mappedUser: AuthUser = {
+                id: firebaseUser.uid,
+                username: firebaseUser.email?.split('@')[0] || firebaseUser.uid.slice(0, 8),
+                role: 'admin',
+                fullName: firebaseUser.displayName || firebaseUser.email || 'Admin DPD PSI Garut',
+                jabatan: 'Admin DPD PSI Garut',
+                email: firebaseUser.email || '',
+                phone: firebaseUser.phoneNumber || '',
+                organisasi: 'DPD PSI Kabupaten Garut',
+                active: true,
+                createdAt: Date.now(),
+                updatedAt: Date.now(),
+              };
+              authTokenRef.current = token;
+              isAdminRef.current = true;
+              setAuthToken(token);
+              setAuthUser(mappedUser);
+            } catch {
+              setAuthUser(null);
+              setAuthToken(null);
+              authTokenRef.current = null;
+              isAdminRef.current = false;
+            }
+          } else {
+            setAuthUser(null);
+            setAuthToken(null);
+            authTokenRef.current = null;
+            isAdminRef.current = false;
+          }
+          setAuthLoading(false);
+        },
+        (err) => {
+          settled = true;
+          clearTimeout(safetyTimer);
+          console.error('Firebase onAuthStateChanged error:', err);
+          setAuthLoading(false);
+        }
+      );
+    } catch (err) {
+      settled = true;
+      clearTimeout(safetyTimer);
+      console.error('Failed to subscribe to Firebase auth state:', err);
+      setAuthLoading(false);
+    }
+
+    return () => {
+      clearTimeout(safetyTimer);
+      if (unsubscribe) unsubscribe();
+    };
   }, [showToast]);
 
   const handleLoginSuccess = useCallback(

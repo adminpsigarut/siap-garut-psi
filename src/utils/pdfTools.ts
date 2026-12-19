@@ -4,7 +4,13 @@ import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { UploadedDocument } from '../types';
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+try {
+  if (pdfjsLib?.GlobalWorkerOptions && pdfWorkerUrl) {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+  }
+} catch (workerErr) {
+  console.warn('PDF worker initialization warning:', workerErr);
+}
 
 const pageRenderCache = new Map<string, string>();
 
