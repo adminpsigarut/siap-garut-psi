@@ -20,7 +20,7 @@ export async function requestEvidenceSignedUrl(
   fileType?: string,
   fileSize?: number
 ): Promise<EvidenceSignedUrlResponse> {
-  if (!isFirebaseReady) {
+  if (!auth || !isFirebaseReady) {
     throw new Error('Firebase belum dikonfigurasi dengan benar. Periksa VITE_FIREBASE_* di Vercel.');
   }
   const currentUser = auth.currentUser;

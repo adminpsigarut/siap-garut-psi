@@ -1189,11 +1189,12 @@ export default function App() {
 
   // Firebase Auth Guard & Realtime Auth Listener
   useEffect(() => {
-    if (!isFirebaseConfigured || !isFirebaseReady) {
+    if (!auth || !isFirebaseConfigured || !isFirebaseReady) {
       setAuthLoading(false);
       return;
     }
 
+    const firebaseAuth = auth;
     let settled = false;
     const safetyTimer = setTimeout(() => {
       if (!settled) {
@@ -1205,7 +1206,7 @@ export default function App() {
     let unsubscribe: (() => void) | undefined;
     try {
       unsubscribe = onAuthStateChanged(
-        auth,
+        firebaseAuth,
         async (firebaseUser) => {
           settled = true;
           clearTimeout(safetyTimer);
@@ -1217,7 +1218,7 @@ export default function App() {
                 `Akses ditolak: Akun Anda (UID: ${firebaseUser.uid}) tidak terdaftar dalam whitelist.`
               );
               try {
-                await signOut(auth);
+                await signOut(firebaseAuth);
               } catch {
                 // Ignore
               }
@@ -1300,7 +1301,9 @@ export default function App() {
 
   const handleLogout = useCallback(async () => {
     try {
-      await signOut(auth);
+      if (auth) {
+        await signOut(auth);
+      }
     } catch {
       // Ignore
     }
