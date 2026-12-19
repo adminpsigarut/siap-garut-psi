@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
 
 /**
@@ -13,29 +14,109 @@ export const ALLOWED_UIDS: string[] = [
 // Batas maksimal ukuran file: 50MB
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
 
-/**
- * Memverifikasi Firebase ID Token secara aman menggunakan endpoint tokeninfo Google.
- * Menghasilkan UID dan Email tanpa memerlukan file Service Account terpisah.
- */
-async function verifyFirebaseIdToken(idToken: string): Promise<{ uid: string; email?: string } | null> {
+// Endpoint sertifikat publik resmi Google untuk memverifikasi Firebase Auth ID Token (RS256)
+const FIREBASE_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+
+let cachedCerts: Record<string, string> | null = null;
+let cachedCertsExpiresAt = 0;
+
+function cleanEnvValue(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  let trimmed = value.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function decodeBase64Url(input: string): Buffer {
+  const normalized = input.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+  return Buffer.from(padded, 'base64');
+}
+
+async function getFirebasePublicCerts(): Promise<Record<string, string> | null> {
+  if (cachedCerts && Date.now() < cachedCertsExpiresAt) {
+    return cachedCerts;
+  }
   try {
-    const res = await fetch(
-      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`
-    );
-    if (!res.ok) {
+    const res = await fetch(FIREBASE_CERTS_URL);
+    if (!res.ok) return null;
+    const certs = (await res.json()) as Record<string, string>;
+    const cacheControl = res.headers.get('cache-control') || '';
+    const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+    const maxAgeSec = maxAgeMatch ? Number(maxAgeMatch[1]) : 3600;
+    cachedCerts = certs;
+    cachedCertsExpiresAt = Date.now() + Math.max(60, maxAgeSec) * 1000;
+    return certs;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Memverifikasi Firebase Auth ID Token secara kriptografis (RS256) menggunakan
+ * sertifikat publik resmi Google securetoken. Tidak memerlukan service account key.
+ */
+async function verifyFirebaseIdToken(
+  idToken: string
+): Promise<{ uid: string; email?: string } | null> {
+  try {
+    const parts = idToken.split('.');
+    if (parts.length !== 3) return null;
+
+    const [headerB64, payloadB64, signatureB64] = parts;
+    const header = JSON.parse(decodeBase64Url(headerB64).toString('utf8')) as {
+      alg?: string;
+      kid?: string;
+    };
+    if (header.alg !== 'RS256' || !header.kid) {
       return null;
     }
-    const payload = (await res.json()) as {
-      user_id?: string;
+
+    const certs = await getFirebasePublicCerts();
+    const cert = certs?.[header.kid];
+    if (!cert) {
+      return null;
+    }
+
+    const verifier = crypto.createVerify('RSA-SHA256');
+    verifier.update(`${headerB64}.${payloadB64}`);
+    verifier.end();
+    const isSignatureValid = verifier.verify(cert, decodeBase64Url(signatureB64));
+    if (!isSignatureValid) {
+      return null;
+    }
+
+    const payload = JSON.parse(decodeBase64Url(payloadB64).toString('utf8')) as {
+      iss?: string;
+      aud?: string;
       sub?: string;
+      user_id?: string;
       email?: string;
-      exp?: string;
+      exp?: number;
+      iat?: number;
     };
-    const uid = payload.user_id || payload.sub;
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!payload.exp || payload.exp <= nowSec) return null;
+    if (payload.iat && payload.iat > nowSec + 300) return null;
+
+    const uid = payload.sub || payload.user_id || '';
     if (!uid) return null;
 
-    // Pastikan token belum kedaluwarsa
-    if (payload.exp && Number(payload.exp) * 1000 < Date.now()) {
+    const expectedProjectId =
+      cleanEnvValue(process.env.FIREBASE_PROJECT_ID) ||
+      cleanEnvValue(process.env.VITE_FIREBASE_PROJECT_ID);
+
+    if (expectedProjectId) {
+      if (payload.aud !== expectedProjectId) return null;
+      if (payload.iss !== `https://securetoken.google.com/${expectedProjectId}`) return null;
+    } else if (!payload.iss?.startsWith('https://securetoken.google.com/')) {
       return null;
     }
 
@@ -57,8 +138,7 @@ async function verifyFirebaseIdToken(idToken: string): Promise<{ uid: string; em
  * - SUPABASE_SERVICE_ROLE_KEY: Service Role Key Supabase (rahasia, tidak terekspos ke frontend)
  */
 export default async function handler(req: any, res: any) {
-  // Setup header CORS
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
+  // Setup header CORS (tanpa Allow-Credentials karena autentikasi memakai Authorization Bearer header)
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
@@ -73,11 +153,12 @@ export default async function handler(req: any, res: any) {
     });
   }
 
-  // 1. Verifikasi Header Authorization Bearer Token
-  const authHeader = req.headers.authorization || req.headers.Authorization || '';
-  const token = typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
-    ? authHeader.slice(7).trim()
-    : (req.query?.token as string) || '';
+  // 1. Verifikasi Header Authorization Bearer Firebase ID Token
+  const authHeader = req.headers?.authorization || req.headers?.Authorization || '';
+  const token =
+    typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+      ? authHeader.slice(7).trim()
+      : '';
 
   if (!token) {
     return res.status(401).json({
@@ -100,14 +181,14 @@ export default async function handler(req: any, res: any) {
 
   if (!isAllowed) {
     return res.status(403).json({
-      error: `Akses ditolak: Akun UID '${verifiedUser.uid}' tidak terdaftar dalam whitelist ALLOWED_UIDS di api/evidence-url.ts. Silakan daftarkan UID ini.`,
+      error: `Akses ditolak: Akun UID '${verifiedUser.uid}' tidak terdaftar dalam whitelist ALLOWED_UIDS di api/evidence-url.ts.`,
       uid: verifiedUser.uid,
     });
   }
 
   // 3. Cek Konfigurasi Supabase Server-Side
-  const supabaseUrl = process.env.SUPABASE_URL;
-  const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const supabaseUrl = cleanEnvValue(process.env.SUPABASE_URL);
+  const supabaseServiceRoleKey = cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY);
 
   if (!supabaseUrl || !supabaseServiceRoleKey) {
     return res.status(500).json({
@@ -134,7 +215,9 @@ export default async function handler(req: any, res: any) {
     body = req.body;
   }
 
-  const action = (body.action || req.query?.action || 'read') as 'upload' | 'read';
+  const action = String(body.action || req.query?.action || 'read').toLowerCase() as
+    | 'upload'
+    | 'read';
   const filePath = String(body.filePath || req.query?.filePath || '').trim();
   const fileType = String(body.fileType || req.query?.fileType || '').toLowerCase();
   const fileSize = Number(body.fileSize || 0);
@@ -146,11 +229,25 @@ export default async function handler(req: any, res: any) {
   }
 
   // Hindari path traversal
-  const cleanPath = filePath.replace(/^\/+/, '').replace(/\.\.\//g, '');
+  const cleanPath = filePath
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '')
+    .replace(/\.\.(\/|$)/g, '');
+
+  if (!cleanPath) {
+    return res.status(400).json({
+      error: 'Parameter filePath tidak valid.',
+    });
+  }
 
   try {
     if (action === 'upload') {
       // Validasi ukuran maksimal (50MB)
+      if (!Number.isFinite(fileSize) || fileSize < 0) {
+        return res.status(400).json({
+          error: 'Parameter fileSize tidak valid.',
+        });
+      }
       if (fileSize > MAX_FILE_SIZE) {
         return res.status(400).json({
           error: `Ukuran berkas (${(fileSize / (1024 * 1024)).toFixed(1)}MB) melebihi batas maksimum 50MB.`,
@@ -158,17 +255,16 @@ export default async function handler(req: any, res: any) {
       }
 
       // Validasi tipe berkas: Hanya PDF atau Video
-      if (fileType) {
-        const isPdf = fileType === 'application/pdf' || cleanPath.endsWith('.pdf');
-        const isVideo =
-          fileType.startsWith('video/') ||
-          /\.(mp4|mov|webm|mkv|avi)$/i.test(cleanPath);
+      const isPdf = fileType === 'application/pdf' || cleanPath.toLowerCase().endsWith('.pdf');
+      const isVideo =
+        fileType.startsWith('video/') ||
+        /\.(mp4|mov|webm|mkv|avi)$/i.test(cleanPath);
 
-        if (!isPdf && !isVideo) {
-          return res.status(400).json({
-            error: 'Tipe berkas tidak diizinkan. Hanya berkas PDF atau Video yang dapat disimpan di bucket evidence.',
-          });
-        }
+      if (!isPdf && !isVideo) {
+        return res.status(400).json({
+          error:
+            'Tipe berkas tidak diizinkan. Hanya berkas PDF atau Video yang dapat disimpan di bucket evidence.',
+        });
       }
 
       // Buat Signed Upload URL ke bucket 'evidence'
