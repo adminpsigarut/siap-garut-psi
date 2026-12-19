@@ -121,12 +121,18 @@ export const LoginView: React.FC<LoginViewProps> = ({
         setErrorMsg('Terlalu banyak percobaan masuk yang gagal. Silakan tunggu beberapa saat atau hubungi admin.');
       } else if (errorCode === 'auth/network-request-failed') {
         setErrorMsg('Gagal terhubung ke server Firebase. Periksa koneksi internet Anda.');
+      } else if (errorCode === 'auth/unauthorized-domain') {
+        setErrorMsg(
+          `Domain "${window.location.hostname}" belum diizinkan di Firebase Console > Authentication > Settings > Authorized domains.`
+        );
       } else if (
         errorCode.includes('api-key') ||
         errorCode === 'auth/invalid-api-key' ||
         errorCode === 'auth/configuration-not-found'
       ) {
-        setErrorMsg('Konfigurasi API Key Firebase belum valid di environment variables (VITE_FIREBASE_API_KEY).');
+        setErrorMsg(
+          'Konfigurasi API Key Firebase belum valid di environment variables (VITE_FIREBASE_API_KEY). Pastikan memakai Web API Key asli yang diawali "AIza" dan lakukan Redeploy di Vercel.'
+        );
       } else {
         setErrorMsg(err?.message || 'Gagal masuk. Silakan coba beberapa saat lagi.');
       }
@@ -172,9 +178,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
                 <div className="leading-relaxed">
                   <span className="font-semibold text-red-300">Konfigurasi Firebase Bermasalah:</span>{' '}
-                  {firebaseInitError.replace(/\.+$/, '')}. Periksa variabel{' '}
-                  <code className="rounded bg-black/40 px-1 py-0.5 text-[11px] font-mono">VITE_FIREBASE_*</code>{' '}
-                  di Project Settings &gt; Environment Variables Vercel, lalu lakukan Redeploy.
+                  {firebaseInitError.replace(/\.+$/, '')}. Buka Vercel &gt; Project Settings &gt;{' '}
+                  <code className="rounded bg-black/40 px-1 py-0.5 text-[11px] font-mono">
+                    Environment Variables
+                  </code>
+                  , pastikan berlaku untuk Production &amp; Preview, lalu lakukan{' '}
+                  <span className="font-semibold text-white">Redeploy</span> (tanpa Build Cache).
                 </div>
               </div>
             )}
@@ -246,7 +255,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isSubmitting || Boolean(firebaseInitError)}
               className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-red-700 disabled:opacity-50"
             >
               {isSubmitting ? (
