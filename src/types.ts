@@ -15,7 +15,7 @@ export type SettingsSubTab =
   | 'export_import'
   | 'backup_reset';
 
-export type AuthRole = 'admin' | 'ketua';
+export type AuthRole = 'superadmin' | 'operator' | 'admin' | 'ketua';
 
 export interface AuthUser {
   id: string;

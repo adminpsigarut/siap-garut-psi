@@ -54,6 +54,7 @@ interface PersonDetailModalProps {
   onNotify?: (type: 'success' | 'error', message: string) => void;
   onClose: () => void;
   readOnly?: boolean;
+  canDelete?: boolean;
 }
 
 const ATTACHMENT_META: Record<
@@ -103,6 +104,7 @@ export const PersonDetailModal: React.FC<PersonDetailModalProps> = ({
   onNotify,
   onClose,
   readOnly = false,
+  canDelete = true,
 }) => {
   const [activeTab, setActiveTab] = useState<DetailPopupTab>('data');
   const [isEditing, setIsEditing] = useState<boolean>(false);
@@ -325,7 +327,7 @@ export const PersonDetailModal: React.FC<PersonDetailModalProps> = ({
   };
 
   const handleRemoveAttachment = async (kind: MemberAttachmentKind, currentUrl?: string) => {
-    if (readOnly) return;
+    if (readOnly || !canDelete) return;
     setDeletingKind(kind);
     setMediaError(null);
     try {
@@ -499,7 +501,7 @@ export const PersonDetailModal: React.FC<PersonDetailModalProps> = ({
                   </span>
                 </button>
 
-                {url && (
+                {canDelete && url && (
                   <button
                     type="button"
                     disabled={isDeleting}

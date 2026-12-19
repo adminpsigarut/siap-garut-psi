@@ -12,9 +12,10 @@ import {
 import { signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { auth, firebaseInitError, isFirebaseReady, isUidAllowed } from '../firebase';
 import { AuthUser } from '../types';
+import { fetchUserProfileFromFirestore } from '../utils/userRole';
 
 interface LoginViewProps {
-  onLoginSuccess: (token: string, user: AuthUser) => void;
+  onLoginSuccess: (token: string, user: AuthUser, profileError?: string) => void;
   onOpenPublicForm: () => void;
 }
 
@@ -70,21 +71,40 @@ export const LoginView: React.FC<LoginViewProps> = ({
       }
 
       const idToken = await fbUser.getIdToken();
+      const profile = await fetchUserProfileFromFirestore(
+        fbUser.uid,
+        fbUser.email || trimmedEmail,
+        fbUser.displayName
+      );
+
+      // Jangan otomatis signOut jika pembacaan users/{uid} gagal (permission-denied / jaringan).
+      // Teruskan profileError ke App agar ditampilkan sebagai pesan error di workspace.
+      const defaultJabatan =
+        profile.role === 'superadmin'
+          ? 'Superadmin DPD PSI Garut'
+          : profile.role === 'operator'
+            ? 'Operator DPD PSI Garut'
+            : 'Ketua DPD PSI Garut';
+
       const mappedUser: AuthUser = {
         id: fbUser.uid,
         username: fbUser.email?.split('@')[0] || fbUser.uid.slice(0, 8),
-        role: 'admin',
-        fullName: fbUser.displayName || fbUser.email || 'Admin DPD PSI Garut',
-        jabatan: 'Admin DPD PSI Garut',
+        role: profile.role,
+        fullName:
+          profile.fullName ||
+          fbUser.displayName ||
+          fbUser.email ||
+          'Pengguna SIAP PSI Garut',
+        jabatan: profile.jabatan || defaultJabatan,
         email: fbUser.email || trimmedEmail,
-        phone: fbUser.phoneNumber || '',
-        organisasi: 'DPD PSI Kabupaten Garut',
-        active: true,
+        phone: profile.phone || fbUser.phoneNumber || '',
+        organisasi: profile.organisasi || 'DPD PSI Kabupaten Garut',
+        active: profile.active,
         createdAt: Date.now(),
         updatedAt: Date.now(),
       };
 
-      onLoginSuccess(idToken, mappedUser);
+      onLoginSuccess(idToken, mappedUser, profile.profileError);
     } catch (err: any) {
       const errorCode = (err?.code || '').toLowerCase();
       if (

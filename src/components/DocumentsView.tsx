@@ -28,6 +28,7 @@ interface DocumentsViewProps {
   onDownloadFailedFiles: () => void;
   onDownloadSingleDocument: (docId: string) => void;
   onLoadSamplePdf: () => void;
+  canDelete?: boolean;
 }
 
 export const DocumentsView: React.FC<DocumentsViewProps> = ({
@@ -43,6 +44,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
   onDownloadFailedFiles,
   onDownloadSingleDocument,
   onLoadSamplePdf,
+  canDelete = true,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'all' | 'ready' | 'error'>('all');
@@ -366,17 +368,19 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
                               }`}
                             />
                           </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onRemoveDocument(doc.id);
-                            }}
-                            title="Hapus dokumen"
-                            className="flex h-7 w-7 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-red-500/15 hover:text-red-400"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onRemoveDocument(doc.id);
+                              }}
+                              title="Hapus dokumen"
+                              className="flex h-7 w-7 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-red-500/15 hover:text-red-400"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>

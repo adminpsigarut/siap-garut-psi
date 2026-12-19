@@ -42,6 +42,7 @@ interface DatabaseViewProps {
   onTriggerUpload: () => void;
   onLoadSamplePdf: () => void;
   readOnly?: boolean;
+  canDelete?: boolean;
 }
 
 export const DatabaseView: React.FC<DatabaseViewProps> = ({
@@ -57,6 +58,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   onTriggerUpload,
   onLoadSamplePdf,
   readOnly = false,
+  canDelete = true,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [kecamatanFilter, setKecamatanFilter] = useState<string>('all');
@@ -270,7 +272,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
             )}
           </div>
 
-          {!readOnly && selectedIds.size > 0 && (
+          {!readOnly && canDelete && selectedIds.size > 0 && (
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
@@ -763,8 +765,8 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                               </span>
                             )}
 
-                            {/* Hapus (Admin only) */}
-                            {!readOnly && (
+                            {/* Hapus (Superadmin only) */}
+                            {!readOnly && canDelete && (
                               <button
                                 type="button"
                                 onClick={() => onDeleteRecords([rec.id])}

@@ -25,7 +25,7 @@ interface MemberInputModalProps {
   onKtpSpaSuccess: (submission: PublicSubmissionDto, pageCount: number) => void;
   onUploadBulkFiles: (files: FileList | File[]) => void;
   onOpenPublicPreview: () => void;
-  onOpenSettingsGeneral: () => void;
+  onOpenSettingsGeneral?: () => void;
 }
 
 export const MemberInputModal: React.FC<MemberInputModalProps> = ({
@@ -447,17 +447,19 @@ export const MemberInputModal: React.FC<MemberInputModalProps> = ({
                     <ExternalLink className="h-3.5 w-3.5 text-red-400" />
                     <span>Buka Halaman Publik</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenSettingsGeneral();
-                    }}
-                    className="flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0D1322] px-3.5 py-2 text-xs font-medium text-slate-300 hover:text-white"
-                  >
-                    <Settings className="h-3.5 w-3.5 text-slate-400" />
-                    <span>Atur di Menu Pengaturan</span>
-                  </button>
+                  {onOpenSettingsGeneral && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenSettingsGeneral();
+                      }}
+                      className="flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0D1322] px-3.5 py-2 text-xs font-medium text-slate-300 hover:text-white"
+                    >
+                      <Settings className="h-3.5 w-3.5 text-slate-400" />
+                      <span>Atur di Menu Pengaturan</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

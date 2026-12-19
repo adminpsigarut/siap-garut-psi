@@ -74,6 +74,14 @@ import { PersonDetailModal } from './components/PersonDetailModal';
 import { SpaFilePreviewModal } from './components/SpaFilePreviewModal';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { auth, isFirebaseConfigured, isFirebaseReady, isUidAllowed } from './firebase';
+import {
+  canDeleteOrConfigureRole,
+  canManageDataRole,
+  fetchUserProfileFromFirestore,
+  getRoleLabel,
+  isOperatorRole,
+  isSuperAdminRole,
+} from './utils/userRole';
 
 const SAMPLE_PDF_URL = '/assets/aistudio/CIPTA_ANUGRAH_1364dda7.pdf';
 const SAMPLE_PDF_NAME = 'CIPTA_ANUGRAH.pdf';
@@ -140,6 +148,7 @@ export default function App() {
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [roleError, setRoleError] = useState<string | null>(null);
 
   const [isDirectPublicMode] = useState<boolean>(() => isPublicVerificationUrl());
   const [previewPublicPortal, setPreviewPublicPortal] = useState<boolean>(false);
@@ -192,13 +201,20 @@ export default function App() {
   const hasInitializedWorkspaceRef = useRef<boolean>(true);
   const samplePdfTriggeredRef = useRef<boolean>(false);
 
-  const isAdmin = authUser?.role === 'admin';
-  const isReadOnly = !isAdmin;
+  const isSuperAdmin = isSuperAdminRole(authUser?.role);
+  const isOperator = isOperatorRole(authUser?.role);
+  const isAccountActive = authUser?.active !== false;
+  const canWriteData = canManageDataRole(authUser?.role) && isAccountActive;
+  const canDeleteAndConfigure = isSuperAdmin && isAccountActive;
+  const isAdmin = canDeleteAndConfigure;
+  const isReadOnly = !canWriteData;
 
   const authTokenRef = useRef<string | null>(null);
-  const isAdminRef = useRef<boolean>(false);
+  const canWriteDataRef = useRef<boolean>(false);
+  const canDeleteAndConfigureRef = useRef<boolean>(false);
   authTokenRef.current = authToken;
-  isAdminRef.current = isAdmin;
+  canWriteDataRef.current = canWriteData;
+  canDeleteAndConfigureRef.current = canDeleteAndConfigure;
 
   // Worker pool refs (immune to React closure staleness across unlimited files)
   const pendingQueueRef = useRef<string[]>([]);
@@ -226,12 +242,12 @@ export default function App() {
     concurrencyRef.current = concurrency;
   }, [concurrency]);
 
-  // If a Ketua user somehow lands on settings, immediately redirect to Beranda
+  // If a non-superadmin user somehow lands on settings, immediately redirect to Beranda
   useEffect(() => {
-    if (authUser && !isAdmin && activeTab === 'settings') {
+    if (authUser && !canDeleteAndConfigure && activeTab === 'settings') {
       setActiveTab('home');
     }
-  }, [authUser, isAdmin, activeTab]);
+  }, [authUser, canDeleteAndConfigure, activeTab]);
 
   // Global Cmd/Ctrl + K shortcut for Quick Search (active only when logged in)
   useEffect(() => {
@@ -380,9 +396,9 @@ export default function App() {
 
         try {
           const token = authTokenRef.current;
-          if (!token || !isAdminRef.current) {
+          if (!token || !canWriteDataRef.current) {
             throw Object.assign(
-              new Error('Sesi Admin diperlukan untuk mengekstrak dokumen.'),
+              new Error('Sesi Admin atau Operator aktif diperlukan untuk mengekstrak dokumen.'),
               { failureType: 'config' as const }
             );
           }
@@ -600,9 +616,9 @@ export default function App() {
     [showToast, waitForBatchJob]
   );
 
-  // Pulls queued documents up to `concurrencyRef.current` parallel workers (Admin only)
+  // Pulls queued documents up to `concurrencyRef.current` parallel workers (Superadmin/Operator)
   const pumpExtractionQueue = useCallback(() => {
-    if (isPausedRef.current || !isAdminRef.current || !authTokenRef.current) return;
+    if (isPausedRef.current || !canWriteDataRef.current || !authTokenRef.current) return;
 
     while (
       activeWorkersRef.current < concurrencyRef.current &&
@@ -723,7 +739,7 @@ export default function App() {
 
   const handleUploadFiles = useCallback(
     (fileList: FileList | File[]) => {
-      if (!isAdminRef.current) return;
+      if (!canWriteDataRef.current) return;
       const files = Array.from(fileList);
       if (files.length === 0) return;
       enqueueFiles(files, false);
@@ -733,7 +749,7 @@ export default function App() {
 
   const loadSamplePdfInternal = useCallback(
     async (showPopup: boolean) => {
-      if (!isAdminRef.current) return;
+      if (!canWriteDataRef.current) return;
       try {
         const response = await fetch(SAMPLE_PDF_URL);
         if (!response.ok) {
@@ -803,9 +819,9 @@ export default function App() {
     });
   }, []);
 
-  // Once Admin is logged in and storage is hydrated, resume queued jobs or load sample PDF on brand-new workspace
+  // Once an authorized writer is logged in and storage is hydrated, resume queued jobs or load sample PDF on brand-new workspace
   useEffect(() => {
-    if (!storageHydrated || !isAdmin || !authToken) return;
+    if (!storageHydrated || !canWriteData || !authToken) return;
     if (pendingQueueRef.current.length > 0) {
       pumpExtractionQueue();
     }
@@ -813,7 +829,7 @@ export default function App() {
       samplePdfTriggeredRef.current = true;
       void loadSamplePdfInternal(false);
     }
-  }, [storageHydrated, isAdmin, authToken, loadSamplePdfInternal, pumpExtractionQueue]);
+  }, [storageHydrated, canWriteData, authToken, loadSamplePdfInternal, pumpExtractionQueue]);
 
   // Debounced IndexedDB persistence so rapid bulk completions never stall extraction throughput
   useEffect(() => {
@@ -841,7 +857,7 @@ export default function App() {
 
   const handleReExtractDocument = useCallback(
     async (docId: string) => {
-      if (!isAdminRef.current) return;
+      if (!canWriteDataRef.current) return;
       const doc = docsById[docId];
       if (!doc) return;
       let fileObj = fileMapRef.current.get(docId) || doc.sourceFile;
@@ -873,7 +889,7 @@ export default function App() {
   );
 
   const handleRetryAllFailed = useCallback(() => {
-    if (!isAdminRef.current) return;
+    if (!canWriteDataRef.current) return;
     const failedIds = documents.filter((d) => d.status === 'error').map((d) => d.id);
     if (failedIds.length === 0) return;
     for (const id of failedIds) {
@@ -899,7 +915,7 @@ export default function App() {
   }, [documents, pumpExtractionQueue, showToast]);
 
   const handleCancelQueued = useCallback(() => {
-    if (!isAdminRef.current) return;
+    if (!canWriteDataRef.current) return;
     const queuedIds = new Set(pendingQueueRef.current);
     pendingQueueRef.current = [];
     // Remove cancelled unstarted files instead of marking them failed (failed is strictly for unreadable files)
@@ -958,7 +974,7 @@ export default function App() {
   );
 
   const handleRemoveDocument = useCallback((docId: string) => {
-    if (!isAdminRef.current) return;
+    if (!canDeleteAndConfigureRef.current) return;
     cancelledIdsRef.current.add(docId);
     pendingQueueRef.current = pendingQueueRef.current.filter((id) => id !== docId);
     fileMapRef.current.delete(docId);
@@ -973,7 +989,7 @@ export default function App() {
 
   const handleUpdateRecord = useCallback(
     (id: string, patch: Partial<ExtractedRecord>) => {
-      if (!isAdminRef.current) return;
+      if (!canWriteDataRef.current) return;
       setRecords((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
     },
     []
@@ -981,7 +997,7 @@ export default function App() {
 
   const handleToggleVerifyRecord = useCallback(
     (rec: ExtractedRecord) => {
-      if (!isAdminRef.current) return;
+      if (!canWriteDataRef.current) return;
       const nextVerified = !rec.verified;
       setRecords((prev) =>
         prev.map((r) =>
@@ -1005,7 +1021,7 @@ export default function App() {
   );
 
   const handleAddManualRecord = useCallback(() => {
-    if (!isAdminRef.current) return;
+    if (!canWriteDataRef.current) return;
     const fallbackDoc = documents[0];
     const newRec: ExtractedRecord = {
       id: `manual-${Date.now()}`,
@@ -1027,7 +1043,7 @@ export default function App() {
 
   const handleDeleteRecords = useCallback(
     (ids: string[]) => {
-      if (!isAdminRef.current) return;
+      if (!canDeleteAndConfigureRef.current) return;
       const idSet = new Set(ids);
       const removedSubmissionIds = records
         .filter((r) => idSet.has(r.id) && r.publicSubmissionId)
@@ -1224,42 +1240,71 @@ export default function App() {
               }
               setAuthUser(null);
               setAuthToken(null);
+              setRoleError(null);
               authTokenRef.current = null;
-              isAdminRef.current = false;
+              canWriteDataRef.current = false;
+              canDeleteAndConfigureRef.current = false;
               setAuthLoading(false);
               return;
             }
 
             try {
               const token = await firebaseUser.getIdToken();
+              const profile = await fetchUserProfileFromFirestore(
+                firebaseUser.uid,
+                firebaseUser.email || '',
+                firebaseUser.displayName
+              );
+
+              // Jangan otomatis signOut jika gagal membaca users/{uid} (permission-denied / error jaringan).
+              // Tampilkan pesan error saja dan batasi hak akses ke 'operator'.
+              const defaultJabatan =
+                profile.role === 'superadmin'
+                  ? 'Superadmin DPD PSI Garut'
+                  : profile.role === 'operator'
+                    ? 'Operator DPD PSI Garut'
+                    : 'Ketua DPD PSI Garut';
+
               const mappedUser: AuthUser = {
                 id: firebaseUser.uid,
                 username: firebaseUser.email?.split('@')[0] || firebaseUser.uid.slice(0, 8),
-                role: 'admin',
-                fullName: firebaseUser.displayName || firebaseUser.email || 'Admin DPD PSI Garut',
-                jabatan: 'Admin DPD PSI Garut',
+                role: profile.role,
+                fullName:
+                  profile.fullName ||
+                  firebaseUser.displayName ||
+                  firebaseUser.email ||
+                  'Pengguna SIAP PSI Garut',
+                jabatan: profile.jabatan || defaultJabatan,
                 email: firebaseUser.email || '',
-                phone: firebaseUser.phoneNumber || '',
-                organisasi: 'DPD PSI Kabupaten Garut',
-                active: true,
+                phone: profile.phone || firebaseUser.phoneNumber || '',
+                organisasi: profile.organisasi || 'DPD PSI Kabupaten Garut',
+                active: profile.active,
                 createdAt: Date.now(),
                 updatedAt: Date.now(),
               };
+
               authTokenRef.current = token;
-              isAdminRef.current = true;
+              canWriteDataRef.current = canManageDataRole(profile.role) && profile.active;
+              canDeleteAndConfigureRef.current =
+                canDeleteOrConfigureRole(profile.role) && profile.active;
               setAuthToken(token);
               setAuthUser(mappedUser);
+              setRoleError(profile.profileError || null);
             } catch {
               setAuthUser(null);
               setAuthToken(null);
+              setRoleError(null);
               authTokenRef.current = null;
-              isAdminRef.current = false;
+              canWriteDataRef.current = false;
+              canDeleteAndConfigureRef.current = false;
             }
           } else {
             setAuthUser(null);
             setAuthToken(null);
+            setRoleError(null);
             authTokenRef.current = null;
-            isAdminRef.current = false;
+            canWriteDataRef.current = false;
+            canDeleteAndConfigureRef.current = false;
           }
           setAuthLoading(false);
         },
@@ -1284,17 +1329,29 @@ export default function App() {
   }, [showToast]);
 
   const handleLoginSuccess = useCallback(
-    (token: string, user: AuthUser) => {
+    (token: string, user: AuthUser, profileError?: string) => {
+      const nextActive = user.active !== false;
       authTokenRef.current = token;
-      isAdminRef.current = user.role === 'admin';
+      canWriteDataRef.current = canManageDataRole(user.role) && nextActive;
+      canDeleteAndConfigureRef.current = canDeleteOrConfigureRole(user.role) && nextActive;
       setAuthToken(token);
       setAuthUser(user);
+      setRoleError(profileError || null);
       setActiveTab('home');
       setPreviewPublicPortal(false);
-      showToast(
-        'success',
-        `Selamat datang, ${user.fullName} (${user.role === 'admin' ? 'Admin' : 'Ketua · Mode Hanya Lihat'}).`
-      );
+      if (profileError) {
+        showToast('error', profileError);
+      } else if (!nextActive) {
+        showToast(
+          'error',
+          'Akun Anda sedang dinonaktifkan (active: false). Akses dibatasi hanya lihat.'
+        );
+      } else {
+        showToast(
+          'success',
+          `Selamat datang, ${user.fullName} (${getRoleLabel(user.role)}).`
+        );
+      }
     },
     [showToast]
   );
@@ -1308,9 +1365,11 @@ export default function App() {
       // Ignore
     }
     authTokenRef.current = null;
-    isAdminRef.current = false;
+    canWriteDataRef.current = false;
+    canDeleteAndConfigureRef.current = false;
     setAuthToken(null);
     setAuthUser(null);
+    setRoleError(null);
     setActiveTab('home');
     setMemberInputOpen(false);
     setViewingPersonId(null);
@@ -1323,7 +1382,7 @@ export default function App() {
 
   const handleSavePublicSettings = useCallback(
     async (patch: Partial<PublicPortalSettings>) => {
-      if (!isAdminRef.current || !authTokenRef.current) return;
+      if (!canDeleteAndConfigureRef.current || !authTokenRef.current) return;
       const next = { ...publicSettings, ...patch };
       setPublicSettings(next);
       try {
@@ -1351,7 +1410,7 @@ export default function App() {
 
   const handleKtpSpaExtracted = useCallback(
     (submission: PublicSubmissionDto) => {
-      if (!isAdminRef.current) return;
+      if (!canWriteDataRef.current) return;
       mergeSubmissionsIntoWorkspace([submission], false);
       setActiveTab('database');
       showToast(
@@ -1364,7 +1423,7 @@ export default function App() {
 
   const handleSaveOrganization = useCallback(
     (org: OrganizationItem) => {
-      if (!isAdminRef.current) return;
+      if (!canWriteDataRef.current) return;
       setOrganizations((prev) => {
         const exists = prev.some((o) => o.id === org.id);
         return exists ? prev.map((o) => (o.id === org.id ? org : o)) : [...prev, org];
@@ -1376,7 +1435,7 @@ export default function App() {
 
   const handleBatchAddOrganizations = useCallback(
     (orgs: OrganizationItem[]) => {
-      if (!isAdminRef.current || orgs.length === 0) return;
+      if (!canWriteDataRef.current || orgs.length === 0) return;
       setOrganizations((prev) => [...prev, ...orgs]);
       showToast('success', `${orgs.length} organisasi berhasil dibuat dari wilayah anggota.`);
     },
@@ -1385,7 +1444,7 @@ export default function App() {
 
   const handleDeleteOrganization = useCallback(
     (orgId: string) => {
-      if (!isAdminRef.current) return;
+      if (!canDeleteAndConfigureRef.current) return;
       setOrganizations((prev) => prev.filter((o) => o.id !== orgId));
       setPengurus((prev) => prev.filter((p) => p.organizationId !== orgId));
       showToast('success', 'Organisasi dan data pengurus terkait telah dihapus.');
@@ -1395,7 +1454,7 @@ export default function App() {
 
   const handleSavePengurus = useCallback(
     (item: PengurusItem) => {
-      if (!isAdminRef.current) return;
+      if (!canWriteDataRef.current) return;
       setPengurus((prev) => {
         const exists = prev.some((p) => p.id === item.id);
         return exists ? prev.map((p) => (p.id === item.id ? item : p)) : [...prev, item];
@@ -1407,7 +1466,7 @@ export default function App() {
 
   const handleDeletePengurus = useCallback(
     (id: string) => {
-      if (!isAdminRef.current) return;
+      if (!canDeleteAndConfigureRef.current) return;
       setPengurus((prev) => prev.filter((p) => p.id !== id));
       showToast('success', 'Data pengurus telah dihapus.');
     },
@@ -1476,7 +1535,7 @@ export default function App() {
   );
 
   const navigateWorkspace = useCallback((tab: WorkspaceTab) => {
-    if (!isAdminRef.current && (tab === 'settings' || tab === 'split' || tab === 'documents')) {
+    if (!canDeleteAndConfigureRef.current && (tab === 'settings' || tab === 'split' || tab === 'documents')) {
       return;
     }
     if (tab === 'documents') {
@@ -1493,13 +1552,13 @@ export default function App() {
   }, []);
 
   const handleTriggerUpload = () => {
-    if (!isAdminRef.current) return;
+    if (!canWriteDataRef.current) return;
     fileInputRef.current?.click();
   };
 
   const handleRestoreWorkspace = useCallback(
     async (payload: RestoredWorkspacePayload) => {
-      if (!isAdminRef.current) return;
+      if (!canDeleteAndConfigureRef.current) return;
 
       // Cancel any currently queued extraction work
       for (const id of pendingQueueRef.current) {
@@ -1548,7 +1607,7 @@ export default function App() {
 
   const handleResetAllData = useCallback(
     async (resetOtherAccounts: boolean) => {
-      if (!isAdminRef.current || !authTokenRef.current) return;
+      if (!canDeleteAndConfigureRef.current || !authTokenRef.current) return;
 
       const res = await fetch('/api/admin/reset-all', {
         method: 'POST',
@@ -1638,7 +1697,7 @@ export default function App() {
       label: 'Anggota',
       icon: <Users className="h-4 w-4" />,
     },
-    ...(isAdmin
+    ...(canDeleteAndConfigure
       ? [
           {
             id: 'settings' as WorkspaceTab,
@@ -1855,9 +1914,11 @@ export default function App() {
             <div className="flex items-center gap-2.5">
               <div
                 className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-bold ${
-                  isAdmin
+                  isSuperAdmin
                     ? 'bg-red-600/20 text-red-400'
-                    : 'bg-amber-500/15 text-amber-300'
+                    : isOperator
+                      ? 'bg-sky-500/15 text-sky-300'
+                      : 'bg-amber-500/15 text-amber-300'
                 }`}
               >
                 {authUser.fullName.trim().slice(0, 2).toUpperCase() || 'US'}
@@ -1867,7 +1928,7 @@ export default function App() {
                   {authUser.fullName}
                 </p>
                 <p className="truncate text-[11px] text-slate-400">
-                  @{authUser.username} · {isAdmin ? 'Admin' : 'Ketua'}
+                  @{authUser.username} · {getRoleLabel(authUser.role)}
                 </p>
               </div>
               <button
@@ -1918,14 +1979,24 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            {isReadOnly && (
+            {!isAccountActive ? (
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-300">
+                <AlertCircle className="h-3.5 w-3.5" />
+                <span>Akun Nonaktif · Hanya Lihat</span>
+              </span>
+            ) : isOperator ? (
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/25 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-300">
+                <UserCheck className="h-3.5 w-3.5" />
+                <span>Mode Operator</span>
+              </span>
+            ) : isReadOnly ? (
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-300">
                 <Eye className="h-3.5 w-3.5" />
                 <span>Akses Ketua · Hanya Lihat</span>
               </span>
-            )}
+            ) : null}
 
-            {isAdmin && activeTab === 'database' && (
+            {canWriteData && activeTab === 'database' && (
               <button
                 type="button"
                 onClick={() => setMemberInputOpen(true)}
@@ -1936,7 +2007,7 @@ export default function App() {
               </button>
             )}
 
-            {isAdmin && activeTab === 'organization' && (
+            {canWriteData && activeTab === 'organization' && (
               <button
                 type="button"
                 onClick={() => setOrgCreateTrigger((n) => n + 1)}
@@ -1947,7 +2018,7 @@ export default function App() {
               </button>
             )}
 
-            {isAdmin && activeTab === 'pengurus' && (
+            {canWriteData && activeTab === 'pengurus' && (
               <button
                 type="button"
                 disabled={organizations.length === 0}
@@ -1992,6 +2063,43 @@ export default function App() {
             </div>
           )}
 
+          {/* Firestore Role Load Error Banner (never auto signOut) */}
+          {roleError && (
+            <div
+              role="alert"
+              className="flex items-start justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200"
+            >
+              <div className="flex items-start gap-2.5 leading-relaxed">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                <div>
+                  <span className="font-semibold text-amber-300">Peringatan Profil Peran:</span>{' '}
+                  {roleError}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRoleError(null)}
+                className="shrink-0 text-amber-300/70 hover:text-amber-200"
+                aria-label="Tutup peringatan peran"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Inactive Account Banner */}
+          {!isAccountActive && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-200"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+              <div className="leading-relaxed">
+                <span className="font-semibold text-red-300">Akun Nonaktif:</span> Status akun Anda pada Firestore (<code>users/{authUser.id}</code>) bernilai <code>active: false</code>. Hak tambah, ubah, hapus, dan pengaturan dinonaktifkan. Hubungi Superadmin untuk mengaktifkan kembali akun Anda.
+              </div>
+            </div>
+          )}
+
           {/* Active Workspace View */}
           {activeTab === 'home' && (
             <BerandaView
@@ -2002,7 +2110,7 @@ export default function App() {
               documents={documents}
               onNavigateTab={navigateWorkspace}
               onTriggerUpload={() => {
-                if (isAdmin) setMemberInputOpen(true);
+                if (canWriteData) setMemberInputOpen(true);
               }}
             />
           )}
@@ -2010,12 +2118,13 @@ export default function App() {
           {activeTab === 'database' && (
             <DatabaseView
               readOnly={isReadOnly}
+              canDelete={canDeleteAndConfigure}
               records={records}
               documents={documents}
               options={options}
               isProcessingAny={isProcessingAny}
               onUpdateOptions={(patch) => {
-                if (isAdmin) setOptions((prev) => ({ ...prev, ...patch }));
+                if (canWriteData) setOptions((prev) => ({ ...prev, ...patch }));
               }}
               onUpdateRecord={handleUpdateRecord}
               onAddManualRecord={handleAddManualRecord}
@@ -2034,13 +2143,13 @@ export default function App() {
                 setViewingPersonId(rec.id);
               }}
               onEditPersonDetail={(rec) => {
-                if (!isAdmin) return;
+                if (!canWriteData) return;
                 setViewingPersonMode('edit');
                 setViewingPersonId(rec.id);
               }}
               onToggleVerify={handleToggleVerifyRecord}
               onTriggerUpload={() => {
-                if (isAdmin) setMemberInputOpen(true);
+                if (canWriteData) setMemberInputOpen(true);
               }}
               onLoadSamplePdf={handleLoadSamplePdf}
             />
@@ -2049,6 +2158,7 @@ export default function App() {
           {(activeTab === 'organization' || activeTab === 'pengurus') && (
             <OrganisasiView
               readOnly={isReadOnly}
+              canDelete={canDeleteAndConfigure}
               section={activeTab === 'pengurus' ? 'pengurus' : 'organizations'}
               initialOrgFilter={pengurusOrgFilter}
               organizations={organizations}
@@ -2068,7 +2178,7 @@ export default function App() {
             />
           )}
 
-          {isAdmin && activeTab === 'settings' && (
+          {canDeleteAndConfigure && activeTab === 'settings' && (
             <PengaturanView
               activeSubTab={settingsSubTab}
               onChangeSubTab={setSettingsSubTab}
@@ -2286,7 +2396,7 @@ export default function App() {
       />
 
       {/* Pop-up Status Proses Ekspor / Impor (Summary Metrics + Batch Extraction Queue) */}
-      {isAdmin && transferPopup.open && (
+      {canWriteData && transferPopup.open && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]"
           role="dialog"
@@ -2517,6 +2627,7 @@ export default function App() {
       {/* Unified Member View Pop-up: Data Anggota, KTP, KTA, Video, File SPA */}
       <PersonDetailModal
         readOnly={isReadOnly}
+        canDelete={canDeleteAndConfigure}
         initialMode={viewingPersonMode}
         record={viewingPersonRecord}
         sourceDoc={
@@ -2541,8 +2652,8 @@ export default function App() {
         }}
       />
 
-      {/* 2-Way Member Input Modal (Admin only: 1. Unggah KTP & SPA | 2. Link Publik Verifikasi) */}
-      {isAdmin && (
+      {/* 2-Way Member Input Modal (Superadmin & Operator) */}
+      {canWriteData && (
         <MemberInputModal
           open={memberInputOpen}
           authToken={authToken}
@@ -2551,10 +2662,14 @@ export default function App() {
           onKtpSpaSuccess={(sub) => handleKtpSpaExtracted(sub)}
           onUploadBulkFiles={handleUploadFiles}
           onOpenPublicPreview={() => setPreviewPublicPortal(true)}
-          onOpenSettingsGeneral={() => {
-            setActiveTab('settings');
-            setSettingsSubTab('general');
-          }}
+          onOpenSettingsGeneral={
+            canDeleteAndConfigure
+              ? () => {
+                  setActiveTab('settings');
+                  setSettingsSubTab('general');
+                }
+              : undefined
+          }
         />
       )}
 
