@@ -67,6 +67,12 @@ export default async function handler(req: any, res: any) {
     return res.status(200).end();
   }
 
+  if (req.method !== 'GET' && req.method !== 'POST') {
+    return res.status(405).json({
+      error: `Metode ${req.method} tidak diizinkan. Gunakan GET atau POST.`,
+    });
+  }
+
   // 1. Verifikasi Header Authorization Bearer Token
   const authHeader = req.headers.authorization || req.headers.Authorization || '';
   const token = typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
@@ -115,7 +121,19 @@ export default async function handler(req: any, res: any) {
   });
 
   // 4. Parsing Aksi: Upload atau Read
-  const body = (typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body) || {};
+  let body: Record<string, any> = {};
+  if (typeof req.body === 'string') {
+    try {
+      body = req.body.trim() ? JSON.parse(req.body) : {};
+    } catch {
+      return res.status(400).json({
+        error: 'Body JSON tidak valid.',
+      });
+    }
+  } else if (req.body && typeof req.body === 'object') {
+    body = req.body;
+  }
+
   const action = (body.action || req.query?.action || 'read') as 'upload' | 'read';
   const filePath = String(body.filePath || req.query?.filePath || '').trim();
   const fileType = String(body.fileType || req.query?.fileType || '').toLowerCase();
