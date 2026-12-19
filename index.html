@@ -12,9 +12,64 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
+    <script>
+      // Polyfill sebelum modul ES dievaluasi (dibutuhkan oleh pdfjs-dist v6 pada browser lama/WebView)
+      if (typeof Promise !== 'undefined' && typeof Promise.withResolvers !== 'function') {
+        Promise.withResolvers = function withResolvers() {
+          var resolve, reject;
+          var promise = new Promise(function (res, rej) {
+            resolve = res;
+            reject = rej;
+          });
+          return { promise: promise, resolve: resolve, reject: reject };
+        };
+      }
+      // Tangkap error sebelum React berhasil mount agar layar tidak pernah blank hitam
+      (function () {
+        function showBootError(msg) {
+          var root = document.getElementById('root');
+          if (!root || root.dataset.mounted === 'true') return;
+          var safeMsg = String(msg || 'Gagal memuat berkas aplikasi.').slice(0, 320);
+          root.innerHTML =
+            '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#080C17;color:#F8FAFC;font-family:system-ui,-apple-system,sans-serif;">' +
+              '<div style="max-width:420px;width:100%;background:#0D1322;border:1px solid rgba(239,68,68,0.35);border-radius:16px;padding:24px;box-shadow:0 20px 50px rgba(0,0,0,0.45);">' +
+                '<h1 style="margin:0 0 8px;font-size:16px;font-weight:700;color:#fff;">Gagal Memuat Halaman</h1>' +
+                '<p style="margin:0 0 12px;font-size:13px;line-height:1.5;color:#94A3B8;">Browser mungkin masih menyimpan cache versi lama setelah pembaruan. Silakan muat ulang halaman.</p>' +
+                '<pre style="margin:0 0 16px;padding:10px 12px;border-radius:8px;background:#080C17;border:1px solid rgba(255,255,255,0.08);font-size:11px;color:#FCA5A5;white-space:pre-wrap;word-break:break-word;">' +
+                  safeMsg.replace(/[<>&"]/g, function (c) {
+                    return { '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c];
+                  }) +
+                '</pre>' +
+                '<button onclick="location.reload()" style="width:100%;padding:10px 16px;border:none;border-radius:8px;background:#DC2626;color:#fff;font-size:13px;font-weight:600;cursor:pointer;">Muat Ulang Halaman</button>' +
+              '</div>' +
+            '</div>';
+        }
+        window.addEventListener('error', function (ev) {
+          var target = ev && ev.target;
+          if (target && target.tagName === 'SCRIPT') {
+            showBootError('Gagal mengunduh modul aplikasi (' + (target.src || 'script') + ').');
+            return;
+          }
+          if (ev && ev.message) {
+            showBootError(ev.message);
+          }
+        }, true);
+        window.addEventListener('unhandledrejection', function (ev) {
+          var reason = ev && ev.reason;
+          var msg = reason && (reason.message || String(reason));
+          if (msg && /dynamically imported module|Failed to fetch|ChunkLoadError/i.test(msg)) {
+            showBootError(msg);
+          }
+        });
+      })();
+    </script>
   </head>
-  <body class="bg-[#F6F7F9] text-[#0F172A] antialiased selection:bg-[#0F766E]/15 selection:text-[#0F766E]">
-    <div id="root"></div>
+  <body class="bg-[#080C17] text-slate-100 antialiased selection:bg-red-500/20 selection:text-red-200">
+    <div id="root">
+      <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:#080C17;color:#94A3B8;font-family:system-ui,-apple-system,sans-serif;font-size:13px;">
+        Memuat aplikasi SIAP PSI Garut...
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

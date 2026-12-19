@@ -35,13 +35,24 @@ export function getRoleLabel(role?: AuthRole | null): string {
   return 'Ketua';
 }
 
-function normalizeRole(value: unknown): AuthRole {
-  const raw = typeof value === 'string' ? value.trim().toLowerCase() : '';
-  if (raw === 'superadmin') return 'superadmin';
-  if (raw === 'operator') return 'operator';
-  if (raw === 'admin') return 'superadmin';
-  if (raw === 'ketua') return 'ketua';
-  return 'operator';
+function parseRoleField(value: unknown): { role: AuthRole; recognized: boolean; raw: string } {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  const normalized = raw.toLowerCase().replace(/[\s-]+/g, '_');
+  if (
+    normalized === 'superadmin' ||
+    normalized === 'super_admin' ||
+    normalized === 'admin' ||
+    normalized === 'administrator'
+  ) {
+    return { role: 'superadmin', recognized: true, raw };
+  }
+  if (normalized === 'operator' || normalized === 'petugas' || normalized === 'staff') {
+    return { role: 'operator', recognized: true, raw };
+  }
+  if (normalized === 'ketua' || normalized === 'viewer') {
+    return { role: 'ketua', recognized: true, raw };
+  }
+  return { role: 'operator', recognized: false, raw };
 }
 
 function formatFirestoreRoleError(err: unknown, uid: string): string {
@@ -52,7 +63,7 @@ function formatFirestoreRoleError(err: unknown, uid: string): string {
   const message = err instanceof Error ? err.message : '';
 
   if (code === 'permission-denied' || message.toLowerCase().includes('permission')) {
-    return `Izin membaca profil Firestore (users/${uid}) ditolak (permission-denied). Periksa Firestore Security Rules. Sementara akses dibatasi sebagai Operator (tidak otomatis keluar).`;
+    return `Izin membaca profil Firestore (users/${uid}) ditolak (permission-denied). Pastikan Firestore Security Rules mengizinkan baca untuk request.auth.uid == userId lalu klik "Muat Ulang Peran". Sementara akses dibatasi sebagai Operator (tidak otomatis keluar).`;
   }
   if (
     code === 'unavailable' ||
@@ -91,21 +102,24 @@ export async function fetchUserProfileFromFirestore(
       return {
         role: 'operator',
         active: true,
-        profileError: `Dokumen profil users/${uid} belum dibuat di Firestore. Sementara akses dibatasi sebagai Operator (tidak otomatis keluar).`,
+        profileError: `Dokumen profil users/${uid} belum dibuat di Firestore. Buat dokumen dengan field role ("superadmin" atau "operator") dan active (true), lalu klik "Muat Ulang Peran". Sementara akses dibatasi sebagai Operator (tidak otomatis keluar).`,
       };
     }
 
     const data = snapshot.data() as Record<string, unknown>;
-    const role = normalizeRole(data.role);
+    const parsedRole = parseRoleField(data.role ?? data.Role);
     const active = typeof data.active === 'boolean' ? data.active : true;
 
     return {
-      role,
+      role: parsedRole.role,
       active,
       fullName: typeof data.fullName === 'string' && data.fullName.trim() ? data.fullName.trim() : undefined,
       jabatan: typeof data.jabatan === 'string' && data.jabatan.trim() ? data.jabatan.trim() : undefined,
       organisasi: typeof data.organisasi === 'string' && data.organisasi.trim() ? data.organisasi.trim() : undefined,
       phone: typeof data.phone === 'string' && data.phone.trim() ? data.phone.trim() : undefined,
+      profileError: parsedRole.recognized
+        ? undefined
+        : `Field role pada dokumen users/${uid} ${parsedRole.raw ? `("${parsedRole.raw}") tidak dikenali` : 'belum diisi'}. Gunakan nilai "superadmin" atau "operator", lalu klik "Muat Ulang Peran". Sementara akses dibatasi sebagai Operator.`,
     };
   } catch (err) {
     return {

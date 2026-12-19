@@ -20,6 +20,7 @@ if (typeof Promise !== 'undefined' && typeof (Promise as any).withResolvers !== 
 
 const rootElement = document.getElementById('root');
 if (rootElement) {
+  rootElement.dataset.mounted = 'true';
   createRoot(rootElement).render(
     <StrictMode>
       <ErrorBoundary>

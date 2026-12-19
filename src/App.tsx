@@ -149,6 +149,7 @@ export default function App() {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [roleError, setRoleError] = useState<string | null>(null);
+  const [isRetryingRole, setIsRetryingRole] = useState<boolean>(false);
 
   const [isDirectPublicMode] = useState<boolean>(() => isPublicVerificationUrl());
   const [previewPublicPortal, setPreviewPublicPortal] = useState<boolean>(false);
@@ -1380,6 +1381,52 @@ export default function App() {
     setToast(null);
   }, []);
 
+  const handleRetryLoadRole = useCallback(async () => {
+    if (!authUser) return;
+    setIsRetryingRole(true);
+    try {
+      const profile = await fetchUserProfileFromFirestore(
+        authUser.id,
+        authUser.email,
+        authUser.fullName
+      );
+      const defaultJabatan =
+        profile.role === 'superadmin'
+          ? 'Superadmin DPD PSI Garut'
+          : profile.role === 'operator'
+            ? 'Operator DPD PSI Garut'
+            : 'Ketua DPD PSI Garut';
+
+      const nextUser: AuthUser = {
+        ...authUser,
+        role: profile.role,
+        active: profile.active,
+        fullName: profile.fullName || authUser.fullName,
+        jabatan: profile.jabatan || defaultJabatan,
+        phone: profile.phone || authUser.phone,
+        organisasi: profile.organisasi || authUser.organisasi,
+        updatedAt: Date.now(),
+      };
+
+      canWriteDataRef.current = canManageDataRole(profile.role) && profile.active;
+      canDeleteAndConfigureRef.current =
+        canDeleteOrConfigureRole(profile.role) && profile.active;
+      setAuthUser(nextUser);
+      setRoleError(profile.profileError || null);
+
+      if (profile.profileError) {
+        showToast('error', profile.profileError);
+      } else {
+        showToast(
+          'success',
+          `Profil peran berhasil dimuat: ${getRoleLabel(profile.role)}.`
+        );
+      }
+    } finally {
+      setIsRetryingRole(false);
+    }
+  }, [authUser, showToast]);
+
   const handleSavePublicSettings = useCallback(
     async (patch: Partial<PublicPortalSettings>) => {
       if (!canDeleteAndConfigureRef.current || !authTokenRef.current) return;
@@ -1928,7 +1975,8 @@ export default function App() {
                   {authUser.fullName}
                 </p>
                 <p className="truncate text-[11px] text-slate-400">
-                  @{authUser.username} · {getRoleLabel(authUser.role)}
+                  @{authUser.username} ·{' '}
+                  {roleError ? 'Operator (Sementara)' : getRoleLabel(authUser.role)}
                 </p>
               </div>
               <button
@@ -1983,6 +2031,11 @@ export default function App() {
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-300">
                 <AlertCircle className="h-3.5 w-3.5" />
                 <span>Akun Nonaktif · Hanya Lihat</span>
+              </span>
+            ) : roleError ? (
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-300">
+                <AlertCircle className="h-3.5 w-3.5" />
+                <span>Operator (Sementara)</span>
               </span>
             ) : isOperator ? (
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/25 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-300">
@@ -2067,23 +2120,34 @@ export default function App() {
           {roleError && (
             <div
               role="alert"
-              className="flex items-start justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200"
+              className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200"
             >
-              <div className="flex items-start gap-2.5 leading-relaxed">
+              <div className="flex min-w-0 flex-1 items-start gap-2.5 leading-relaxed">
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-                <div>
+                <div className="min-w-0">
                   <span className="font-semibold text-amber-300">Peringatan Profil Peran:</span>{' '}
                   {roleError}
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setRoleError(null)}
-                className="shrink-0 text-amber-300/70 hover:text-amber-200"
-                aria-label="Tutup peringatan peran"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isRetryingRole}
+                  onClick={() => void handleRetryLoadRole()}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-amber-400/30 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-200 transition-colors hover:bg-amber-500/25 disabled:opacity-50"
+                >
+                  <RotateCcw className={`h-3 w-3 ${isRetryingRole ? 'animate-spin' : ''}`} />
+                  <span>{isRetryingRole ? 'Memuat...' : 'Muat Ulang Peran'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRoleError(null)}
+                  className="text-amber-300/70 hover:text-amber-200"
+                  aria-label="Tutup peringatan peran"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
           )}
 
